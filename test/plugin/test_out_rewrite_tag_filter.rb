@@ -934,6 +934,18 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([], d.error_events)
     end
 
+    data(
+      "ASCII-8BIT value, batch"  => ["batch", "app.ログ", "ログ".b],
+      "ASCII-8BIT value, record" => ["record", "app.ログ", "ログ".b],
+      "ASCII-8BIT tag, batch"    => ["batch", "app.ログ".b, "ログ"],
+      "ASCII-8BIT tag, record"   => ["record", "app.ログ".b, "ログ"],
+    )
+    test "an event whose tag has the same bytes is not re-emitted" do |(mode, tag, value)|
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "app.$1"), [{ "message" => value }, { "message" => "other" }],
+                    head: "emit_mode #{mode}", tag: tag)
+      assert_equal(["app.other"], d.events.map(&:first))
+    end
+
     test "value that is not valid UTF-8 is captured as it is" do
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => "caf\xE9 au lait".b }])
       assert_equal(["t.caf\xE9".b], d.events.map(&:first))
