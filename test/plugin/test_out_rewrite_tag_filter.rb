@@ -946,6 +946,16 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(["app.other"], d.events.map(&:first))
     end
 
+    data(
+      "ISO-8859-1 value"             => ["app.ロ", "ロ".b.force_encoding("ISO-8859-1")],
+      "EUC-JP tag, ASCII-8BIT value" => ["app.ロ".encode("EUC-JP"), "ロ".encode("EUC-JP").b],
+      "ASCII-8BIT tag, EUC-JP value" => ["app.ロ".encode("EUC-JP").b, "ロ".encode("EUC-JP")],
+    )
+    test "an event whose tag has the same bytes in other encodings is re-emitted" do |(tag, value)|
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "app.$1"), [{ "message" => value }], tag: tag)
+      assert_equal(["app." + value], d.events.map(&:first))
+    end
+
     test "value that is not valid UTF-8 is captured as it is" do
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => "caf\xE9 au lait".b }])
       assert_equal(["t.caf\xE9".b], d.events.map(&:first))
