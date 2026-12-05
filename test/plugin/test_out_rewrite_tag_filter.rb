@@ -8,7 +8,8 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   def rule_conf(tag:, key: "message", pattern: "/^(a)(b)$/", label: nil, invert: false, head: "")
-    conf = +"#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n"
+    # Not the unary +, which needs Ruby 2.3.
+    conf = "#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n".dup
     conf << " label #{label}\n" unless label.nil?
     conf << " invert true\n" if invert
     conf << "</rule>\n"
@@ -934,6 +935,39 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([], d.error_events)
     end
 
+    # The pattern with non-ASCII characters reads the value as UTF-8, so the capture is in UTF-8.
+    data(
+      "with a capture in UTF-8" => ["/^(あ)/", "${tag}.${tag_parts[0]}.$1", false, "元.元.あ"],
+      "by an invert rule"       => ["/^x$/",  "ログ.${tag}",                 true,  "ログ.元"],
+    )
+    test "ASCII-8BIT tag put into a tag with non-ASCII characters" do |(pattern, rewritetag, invert, expected)|
+      d = run_rules(rule_conf(pattern: pattern, tag: rewritetag, invert: invert), [{ "message" => "あ".b }], tag: "元".b)
+      assert_equal([expected], d.events.map(&:first))
+      assert_equal([Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
+    end
+
+    test "ASCII-only tag in another encoding put into a tag with non-ASCII characters" do
+      # Such as the output of `hostname` when the default external encoding is not UTF-8.
+      d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "ログ.${tag}.$1"), [{ "message" => "あ".b }],
+                    tag: "app".dup.force_encoding("ISO-8859-1"))
+      assert_equal(["ログ.app.あ"], d.events.map(&:first))
+    end
+
+    test "character split between two captures put into a tag with non-ASCII characters" do
+      # "\xE3" and "\x81\x82" are not valid UTF-8 one by one, and "あ" when joined.
+      d = run_rules(rule_conf(pattern: "/^(.)(.*)$/", tag: "ログ.$1$2"), [{ "message" => "あ".b }])
+      assert_equal(["ログ.あ"], d.events.map(&:first))
+    end
+
+    test "part with non-ASCII characters in another encoding fails as before" do
+      # The bytes of "cafÃ©" in ISO-8859-1 are "café" in UTF-8, so only the encoding of the part makes it fail.
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "ログ.$1"))
+      assert_raise(Encoding::CompatibilityError) do
+        d.run(default_tag: "input") { d.feed({ "message" => "caf\xC3\xA9".dup.force_encoding("ISO-8859-1") }) }
+      end
+      assert_equal([], d.events)
+    end
+
     data(
       "ASCII-8BIT value, batch"  => ["batch", "app.ログ", "ログ".b],
       "ASCII-8BIT value, record" => ["record", "app.ログ", "ログ".b],
@@ -983,14 +1017,17 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(["t.caf?"], d.events.map(&:first))
     end
 
-    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters.
+    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters: "émile" becomes
+    # "Émile", and "aÉ" becomes "Aé". Before Ruby 2.4, String#capitalize changes only ASCII letters, also in UTF-8, so
+    # the expected tag is what the running Ruby gives for the value in UTF-8.
     data(
-      "first letter, batch"      => ["batch", "émile", "t.Émile"],
-      "first letter, record"     => ["record", "émile", "t.Émile"],
-      "other letters, batch"     => ["batch", "aÉ", "t.Aé"],
-      "other letters, record"    => ["record", "aÉ", "t.Aé"],
+      "first letter, batch"      => ["batch", "émile"],
+      "first letter, record"     => ["record", "émile"],
+      "other letters, batch"     => ["batch", "aÉ"],
+      "other letters, record"    => ["record", "aÉ"],
     )
-    test "capture is capitalized like a UTF-8 one" do |(mode, value, expected)|
+    test "capture is capitalized like a UTF-8 one" do |(mode, value)|
+      expected = "t." + value.capitalize
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => value.b }, { "message" => value }],
                     head: "capitalize_regex_backreference yes\nemit_mode #{mode}")
       assert_equal([expected.b, expected.b], d.events.map { |t, _, _| t.b })
