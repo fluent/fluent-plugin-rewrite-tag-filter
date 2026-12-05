@@ -99,7 +99,7 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
     es.each do |time, record|
       rewrited_tag, rewrited_label  = rewrite_tag(tag, record, placeholder)
-      if (rewrited_tag.nil? || tag == rewrited_tag) && rewrited_label.nil?
+      if (rewrited_tag.nil? || same_tag?(tag, rewrited_tag)) && rewrited_label.nil?
         log.trace("rewrite_tag_filter: tag has not been rewritten", record)
         next
       end
@@ -117,6 +117,15 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
         end
       end
     end
+  end
+
+  # A tag built from an ASCII-8BIT capture is ASCII-8BIT, and String#== is false for the same non-ASCII bytes in UTF-8 and
+  # ASCII-8BIT, so compare the bytes for these two encodings. In other encodings the same bytes can be different text.
+  def same_tag?(tag, rewrited_tag)
+    return true if tag == rewrited_tag
+    return false unless (tag.encoding == Encoding::UTF_8 && rewrited_tag.encoding == Encoding::ASCII_8BIT) ||
+                        (tag.encoding == Encoding::ASCII_8BIT && rewrited_tag.encoding == Encoding::UTF_8)
+    tag.b == rewrited_tag.b
   end
 
   def rewrite_tag(tag, record, placeholder)
