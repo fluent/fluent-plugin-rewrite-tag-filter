@@ -8,7 +8,8 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   def rule_conf(tag:, key: "message", pattern: "/^(a)(b)$/", label: nil, invert: false, head: "")
-    conf = +"#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n"
+    # Not the unary +, which needs Ruby 2.3.
+    conf = "#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n".dup
     conf << " label #{label}\n" unless label.nil?
     conf << " invert true\n" if invert
     conf << "</rule>\n"
@@ -1027,14 +1028,17 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(["t.caf?"], d.events.map(&:first))
     end
 
-    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters.
+    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters: "émile" becomes
+    # "Émile", and "aÉ" becomes "Aé". Before Ruby 2.4, String#capitalize changes only ASCII letters, also in UTF-8, so
+    # the expected tag is what the running Ruby gives for the value in UTF-8.
     data(
-      "first letter, batch"      => ["batch", "émile", "t.Émile"],
-      "first letter, record"     => ["record", "émile", "t.Émile"],
-      "other letters, batch"     => ["batch", "aÉ", "t.Aé"],
-      "other letters, record"    => ["record", "aÉ", "t.Aé"],
+      "first letter, batch"      => ["batch", "émile"],
+      "first letter, record"     => ["record", "émile"],
+      "other letters, batch"     => ["batch", "aÉ"],
+      "other letters, record"    => ["record", "aÉ"],
     )
-    test "capture is capitalized like a UTF-8 one" do |(mode, value, expected)|
+    test "capture is capitalized like a UTF-8 one" do |(mode, value)|
+      expected = "t." + value.capitalize
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => value.b }, { "message" => value }],
                     head: "capitalize_regex_backreference yes\nemit_mode #{mode}")
       assert_equal([expected.b, expected.b], d.events.map { |t, _, _| t.b })
