@@ -64,16 +64,28 @@ For more details, see [Plugin Management](https://docs.fluentd.org/deployment/pl
 
 ### Usage
 
-It's a sample to exclude some static file log before split tag by domain.
+This example drops requests for some static file extensions (images, PDFs, and ZIP archives), non-200 responses, and virtual hosts that do not end with `.com`, then routes the remaining requests by virtual host. Configure Apache to log the virtual host name (`%v`), final status (`%>s`), and URL path (`%U`) in a separate access log:
+
+```apache
+LogFormat "%v %t %>s %U" fluent_vhost
+CustomLog "/var/log/httpd/fluent_vhost.log" fluent_vhost
+```
+
+A virtual host that has its own `CustomLog` does not use the server-wide `CustomLog`, so its requests do not reach this log. Add the `CustomLog` line above inside such a `<VirtualHost>` as well, keeping its existing `CustomLog`.
+
+For example, `mail.example.com [10/Oct/2000:13:55:36 -0700] 200 /index` is routed to `site.ExampleMail`.
 
 ```
 <source>
   @type tail
-  path /var/log/httpd/access_log
-  format apache2
-  time_format %d/%b/%Y:%H:%M:%S %z
+  path /var/log/httpd/fluent_vhost.log
+  <parse>
+    @type regexp
+    expression /^(?<domain>\S+) \[(?<time>[^\]]+)\] (?<status>\d{3}) (?<path>.*)$/
+    time_format %d/%b/%Y:%H:%M:%S %z
+  </parse>
   tag td.apache.access
-  pos_file /var/log/td-agent/apache_access.pos
+  pos_file /var/log/td-agent/fluent_vhost.pos
 </source>
 
 # "capitalize_regex_backreference yes" converts the first character of every matched backreference to upper case and the rest to lower case. ex: maps -> Maps
