@@ -146,18 +146,20 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return nil, nil
   end
 
-  # The tag is built from the captures as they are, as before. When an ASCII-8BIT capture cannot be joined with the rest
-  # of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8 and the tag is built again.
+  # The tag is built from the captures and the placeholders as they are, as before. When a part in ASCII-8BIT cannot be
+  # joined with a part in UTF-8, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture
+  # in UTF-8, the tag is built again from the bytes of the parts and read as UTF-8. The parts are not checked one by one,
+  # because a character can be split between two captures, such as for `tag ログ.$1$2` with `/^(.)(.*)$/`.
   def expand_tag(rewritetag, backreference_table, placeholder, tag)
     unknown = []
     begin
       expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
-    rescue Encoding::CompatibilityError
-      raise unless backreference_table
+    rescue Encoding::CompatibilityError => e
       unknown.clear
-      # Not Hash#transform_values, which needs Ruby 2.4: Fluentd up to 1.8 runs on Ruby 2.1.
-      utf8_table = backreference_table.map { |key, value| [key, binary_as_utf8(value)] }.to_h
-      expand_tag_once(rewritetag, utf8_table, placeholder, unknown)
+      utf8_tag = expand_tag_from_bytes(rewritetag, backreference_table, placeholder, unknown)
+      # A part with non-ASCII characters in another encoding, or a tag that is not valid UTF-8, fails as before.
+      raise e unless utf8_tag
+      utf8_tag
     end
   ensure
     # Warned after the last pass, so it is warned once even when the tag is built again, and also when building the tag
@@ -179,6 +181,28 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
         placeholder[$2]
       end
     end
+  end
+
+  BYTE_JOINABLE_ENCODINGS = [Encoding::UTF_8, Encoding::ASCII_8BIT, Encoding::US_ASCII].freeze
+
+  # Returns nil when a part with non-ASCII characters is in another encoding, or when the tag is not valid UTF-8.
+  def expand_tag_from_bytes(rewritetag, backreference_table, placeholder, unknown)
+    joinable = true
+    tag = rewritetag.b.gsub(TAG_TOKEN_REGEXP) do
+      value = if $1
+        backreference_table ? backreference_table[$1] : $1
+      else
+        unknown << $2 unless placeholder.include?($2)
+        placeholder[$2]
+      end
+      value = value.to_s
+      # A part with only ASCII characters can be joined in any ASCII-compatible encoding, as in the first pass.
+      joinable &&= value.ascii_only? || BYTE_JOINABLE_ENCODINGS.include?(value.encoding)
+      value.b
+    end
+    return nil unless joinable
+    tag.force_encoding(Encoding::UTF_8)
+    tag.valid_encoding? ? tag : nil
   end
 
   def read_value(record_accessor, record)
