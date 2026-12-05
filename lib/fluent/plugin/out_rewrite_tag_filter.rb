@@ -148,17 +148,19 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
   # The tag is built from the captures and the placeholders as they are, as before. When a part in ASCII-8BIT cannot be
   # joined with a part in UTF-8, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture
-  # in UTF-8, the tag is built again from the bytes of the parts and read as UTF-8. The parts are not checked one by one,
-  # because a character can be split between two captures, such as for `tag ログ.$1$2` with `/^(.)(.*)$/`.
+  # in UTF-8, the parts in ASCII-8BIT are read as UTF-8 and the tag is built again.
   def expand_tag(rewritetag, backreference_table, placeholder, tag)
     unknown = []
     begin
       expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     rescue Encoding::CompatibilityError => e
       unknown.clear
-      utf8_tag = expand_tag_from_bytes(rewritetag, backreference_table, placeholder, unknown)
-      # A part with non-ASCII characters in another encoding, or a tag that is not valid UTF-8, fails as before.
-      raise e unless utf8_tag
+      # The tag is checked as UTF-8 as a whole, not part by part, because a character can be split between two captures,
+      # such as for `tag ログ.$1$2` with `/^(.)(.*)$/`. A part with non-ASCII characters in another encoding raises again.
+      utf8_tag = expand_tag_once(rewritetag, backreference_table, placeholder, unknown) do |value|
+        value.encoding == Encoding::ASCII_8BIT ? value.dup.force_encoding(Encoding::UTF_8) : value
+      end
+      raise e unless utf8_tag.valid_encoding?
       utf8_tag
     end
   ensure
@@ -169,40 +171,20 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     end
   end
 
+  # The block, when given, changes each value before it is put into the tag.
   def expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     # Backreferences and placeholders are expanded in one pass, so text taken
     # from a record can never turn into a placeholder.
     rewritetag.gsub(TAG_TOKEN_REGEXP) do
-      if $1
+      value = if $1
         # An invert rule has no captures, so "$1" stays as it is written.
         backreference_table ? backreference_table[$1] : $1
       else
         unknown << $2 unless placeholder.include?($2)
         placeholder[$2]
       end
+      block_given? ? yield(value.to_s) : value
     end
-  end
-
-  BYTE_JOINABLE_ENCODINGS = [Encoding::UTF_8, Encoding::ASCII_8BIT, Encoding::US_ASCII].freeze
-
-  # Returns nil when a part with non-ASCII characters is in another encoding, or when the tag is not valid UTF-8.
-  def expand_tag_from_bytes(rewritetag, backreference_table, placeholder, unknown)
-    joinable = true
-    tag = rewritetag.b.gsub(TAG_TOKEN_REGEXP) do
-      value = if $1
-        backreference_table ? backreference_table[$1] : $1
-      else
-        unknown << $2 unless placeholder.include?($2)
-        placeholder[$2]
-      end
-      value = value.to_s
-      # A part with only ASCII characters can be joined in any ASCII-compatible encoding, as in the first pass.
-      joinable &&= value.ascii_only? || BYTE_JOINABLE_ENCODINGS.include?(value.encoding)
-      value.b
-    end
-    return nil unless joinable
-    tag.force_encoding(Encoding::UTF_8)
-    tag.valid_encoding? ? tag : nil
   end
 
   def read_value(record_accessor, record)
@@ -231,17 +213,12 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     value.is_a?(String) && value.encoding == Encoding::ASCII_8BIT && !value.ascii_only?
   end
 
-  def binary_as_utf8(value)
-    return value unless binary_with_non_ascii?(value)
-    utf8 = value.dup.force_encoding(Encoding::UTF_8)
-    utf8.valid_encoding? ? utf8 : value
-  end
-
   # capitalize changes only the ASCII letters of an ASCII-8BIT capture, so "émile" stays "émile". Capitalize a capture
   # that is valid UTF-8 as UTF-8, and keep it in ASCII-8BIT, so the tag is built from the same encoding as before.
   def capitalize_capture(value)
-    utf8 = binary_as_utf8(value)
-    return value.capitalize if utf8.equal?(value)
+    return value.capitalize unless binary_with_non_ascii?(value)
+    utf8 = value.dup.force_encoding(Encoding::UTF_8)
+    return value.capitalize unless utf8.valid_encoding?
     utf8.capitalize.force_encoding(Encoding::ASCII_8BIT)
   end
 

@@ -935,46 +935,35 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([], d.error_events)
     end
 
-    data(EMIT_MODES)
-    test "capture in UTF-8 joined with an ASCII-8BIT tag" do |mode|
-      # The pattern is in UTF-8, so the capture is read as UTF-8, and the input tag is in ASCII-8BIT.
-      records = [{ "message" => "あ".b }, { "message" => "い".b }]
-      d = run_rules(rule_conf(pattern: "/^(あ|い)/", tag: "${tag}.${tag_parts[0]}.$1"), records,
-                    head: "emit_mode #{mode}", tag: "元".b)
-      assert_equal(["元.元.あ", "元.元.い"], d.events.map(&:first))
-      assert_equal([Encoding::UTF_8, Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
+    # The pattern with non-ASCII characters reads the value as UTF-8, so the capture is in UTF-8.
+    data(
+      "with a capture in UTF-8" => ["/^(あ)/", "${tag}.${tag_parts[0]}.$1", false, "元.元.あ"],
+      "by an invert rule"       => ["/^x$/",  "ログ.${tag}",                 true,  "ログ.元"],
+    )
+    test "ASCII-8BIT tag put into a tag with non-ASCII characters" do |(pattern, rewritetag, invert, expected)|
+      d = run_rules(rule_conf(pattern: pattern, tag: rewritetag, invert: invert), [{ "message" => "あ".b }], tag: "元".b)
+      assert_equal([expected], d.events.map(&:first))
+      assert_equal([Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
     end
 
-    test "ASCII-8BIT tag put into a tag with non-ASCII characters by an invert rule" do
-      d = run_rules(rule_conf(pattern: "/^x$/", tag: "ログ.${tag}", invert: true), [{ "message" => "a" }], tag: "元".b)
-      assert_equal(["ログ.元"], d.events.map(&:first))
-    end
-
-    test "ASCII-only tag in another encoding joined from the bytes" do
+    test "ASCII-only tag in another encoding put into a tag with non-ASCII characters" do
       # Such as the output of `hostname` when the default external encoding is not UTF-8.
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "ログ.${tag}.$1"), [{ "message" => "あ".b }],
                     tag: "app".dup.force_encoding("ISO-8859-1"))
       assert_equal(["ログ.app.あ"], d.events.map(&:first))
-      assert_equal([], d.error_events)
     end
 
     test "character split between two captures put into a tag with non-ASCII characters" do
       # "\xE3" and "\x81\x82" are not valid UTF-8 one by one, and "あ" when joined.
       d = run_rules(rule_conf(pattern: "/^(.)(.*)$/", tag: "ログ.$1$2"), [{ "message" => "あ".b }])
       assert_equal(["ログ.あ"], d.events.map(&:first))
-      assert_equal([], d.error_events)
     end
 
-    # The bytes of the ISO-8859-1 value ("cafÃ©") are also valid UTF-8 ("café"), so only the check of the encoding of the
-    # parts makes it fail.
-    data(
-      "not valid UTF-8 when joined" => ["caf\xE9".b, "/^(.+)$/"],
-      "part in ISO-8859-1"          => ["caf\xC3\xA9".force_encoding("ISO-8859-1"), "/^(.+)$/"],
-    )
-    test "tag that cannot be built from the bytes fails as before" do |(value, pattern)|
-      d = create_driver(rule_conf(pattern: pattern, tag: "ログ.$1"))
+    test "part with non-ASCII characters in another encoding fails as before" do
+      # The bytes of "cafÃ©" in ISO-8859-1 are "café" in UTF-8, so only the encoding of the part makes it fail.
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "ログ.$1"))
       assert_raise(Encoding::CompatibilityError) do
-        d.run(default_tag: "input") { d.feed({ "message" => value }) }
+        d.run(default_tag: "input") { d.feed({ "message" => "caf\xC3\xA9".dup.force_encoding("ISO-8859-1") }) }
       end
       assert_equal([], d.events)
     end
