@@ -64,14 +64,16 @@ For more details, see [Plugin Management](https://docs.fluentd.org/deployment/pl
 
 ### Usage
 
-This example drops requests for some static file extensions (images, PDFs, and ZIP archives), non-200 responses, and virtual hosts that do not end with `.com`, then routes the remaining requests by virtual host. Configure Apache to log the virtual host name (`%v`), final status (`%>s`), and URL path (`%U`) in a separate access log:
+This example drops requests for some static file extensions (images, PDFs, and ZIP archives), non-200 responses, and virtual hosts that do not end with `.com`, then routes the remaining requests by virtual host. On Debian and Ubuntu, configure Apache to log the virtual host name (`%v`), final status (`%>s`), and URL path (`%U`) in a separate access log:
 
 ```apache
 LogFormat "%v %t %>s %U" fluent_vhost
-CustomLog "/var/log/httpd/fluent_vhost.log" fluent_vhost
+CustomLog "/var/log/apache2/vhost_access.log" fluent_vhost
 ```
 
-Use the directory of your other Apache logs, such as `/var/log/apache2` on Debian and Ubuntu, and set `path` in `<source>` to the same file.
+On RHEL-family systems, use `/var/log/httpd/vhost_access_log` in both `CustomLog` and the `<source>` `path` below.
+
+Debian and Ubuntu also have `other_vhosts_access.log`, but it only has the virtual hosts without their own log, and the default sites have their own `access.log`, so it is not used here.
 
 `%v` logs the `ServerName` of the virtual host as written in the Apache config. A request for a `ServerAlias` name is logged with that `ServerName`, and a request for an unknown host is logged with the `ServerName` of the default virtual host. The patterns on `domain` are case-sensitive.
 
@@ -84,14 +86,14 @@ For example, `mail.example.com [10/Oct/2000:13:55:36 -0700] 200 /index` is route
 ```
 <source>
   @type tail
-  path /var/log/httpd/fluent_vhost.log
+  path /var/log/apache2/vhost_access.log
   <parse>
     @type regexp
     expression /^(?<domain>\S+) \[(?<time>[^\]]+)\] (?<status>\d{3}) (?<path>.*)$/
     time_format %d/%b/%Y:%H:%M:%S %z
   </parse>
   tag td.apache.access
-  pos_file /var/log/td-agent/fluent_vhost.pos
+  pos_file /var/log/fluent/vhost_access.pos
 </source>
 
 # "capitalize_regex_backreference yes" converts the first character of every matched backreference to upper case and the rest to lower case. ex: maps -> Maps
