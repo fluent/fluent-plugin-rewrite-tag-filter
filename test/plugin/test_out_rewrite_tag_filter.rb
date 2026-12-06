@@ -743,6 +743,14 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([1, 2, 3], d.events.map { |_tag, _time, record| record["id"] })
     end
 
+    data(EMIT_MODES)
+    test "an event whose tag is not changed is re-emitted with an empty label" do |mode|
+      conf = rule_conf(pattern: "/^(.+)$/", tag: "${tag}", label: '""', head: "emit_mode #{mode}")
+      d = create_driver(conf)
+      d.run(default_tag: "input") { d.feed({ "message" => "a" }) }
+      assert_equal(["input"], d.events.map(&:first))
+    end
+
     sub_test_case "emit_mode" do
       test "record" do
         conf = %[
