@@ -209,6 +209,8 @@ Alternatively, put `record_modifier` or `record_transformer` in front of this pl
 
 A capture from such a value is put into the tag as it is, as before. When it cannot be joined with the rest of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8. With `capitalize_regex_backreference`, a capture that is valid UTF-8 is capitalized as UTF-8, as it is for a value in UTF-8. This changes the tags from before: `émile` becomes `Émile` instead of `émile`, and `aÉ` becomes `Aé` instead of `AÉ`. Before Ruby 2.4, `String#capitalize` changes only ASCII letters, also in UTF-8, so these tags do not change there. A capture that is not valid UTF-8, such as Latin-1 bytes, has only its ASCII letters changed, as before.
 
+This plugin treats a tag in ASCII-8BIT and a tag in UTF-8 with the same bytes, such as `app.あ`, as unchanged, so a rule without `label` drops the event, as for any unchanged tag. A regexp `<match>` that counts characters, such as `<match /^app\..$/>`, can match only one of them: `app.あ` in UTF-8 is one character after `app.`, and in ASCII-8BIT it is three bytes. So an event whose tag is rewritten from `app.あ` in one encoding to `app.あ` in the other is dropped, even when only the new tag matches such a `<match>`. To keep it, set `label` on the rule and put a `<match>` for it in that `<label>`.
+
 ### Nested attributes
 
 Dot notation:
