@@ -38,6 +38,7 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   EMIT_MODES = { "batch" => "batch", "record" => "record" }.freeze
+  COUNTERS = %w[reemitted_records dropped_unmatched_records dropped_unchanged_tag_records].freeze
 
   # target is a driver or a plugin.
   def warnings_of(target)
@@ -1239,8 +1240,6 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   sub_test_case "metrics" do
-    COUNTERS = %w[reemitted_records dropped_unmatched_records dropped_unchanged_tag_records].freeze
-
     test "the counters are added to the statistics of the output" do
       d = create_driver(rule_conf(tag: "new.${tag}"))
       stats = d.instance.statistics['output']
