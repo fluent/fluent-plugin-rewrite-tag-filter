@@ -146,13 +146,21 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return nil, nil
   end
 
-  # The tag is built from the captures as they are, as before. When an ASCII-8BIT capture cannot be joined with the rest
-  # of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8 and the tag is built again.
+  # The tag is built from the parts as they are, as before. When a part in ASCII-8BIT cannot be joined with the rest of
+  # the tag, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture in UTF-8, the parts
+  # in ASCII-8BIT are read as UTF-8 and the tag is built again. If that tag is not valid UTF-8, the tag is built as
+  # before, reading only the captures that are valid UTF-8 as UTF-8.
   def expand_tag(rewritetag, backreference_table, placeholder, tag)
     unknown = []
     begin
       expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     rescue Encoding::CompatibilityError
+      unknown.clear
+      # The tag is checked as a whole, because a character can be split between two captures, such as for `ログ.$1$2`.
+      utf8_tag = expand_tag_once(rewritetag, backreference_table, placeholder, unknown) do |value|
+        value.encoding == Encoding::ASCII_8BIT ? value.dup.force_encoding(Encoding::UTF_8) : value
+      end
+      return utf8_tag if utf8_tag.valid_encoding?
       raise unless backreference_table
       unknown.clear
       # Not Hash#transform_values, which needs Ruby 2.4: Fluentd up to 1.8 runs on Ruby 2.1.
@@ -167,17 +175,19 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     end
   end
 
+  # The block, when given, changes each value before it is put into the tag.
   def expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     # Backreferences and placeholders are expanded in one pass, so text taken
     # from a record can never turn into a placeholder.
     rewritetag.gsub(TAG_TOKEN_REGEXP) do
-      if $1
+      value = if $1
         # An invert rule has no captures, so "$1" stays as it is written.
         backreference_table ? backreference_table[$1] : $1
       else
         unknown << $2 unless placeholder.include?($2)
         placeholder[$2]
       end
+      block_given? ? yield(value.to_s) : value
     end
   end
 
