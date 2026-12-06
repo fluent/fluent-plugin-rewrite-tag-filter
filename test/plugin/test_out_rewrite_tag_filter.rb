@@ -968,6 +968,15 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([], d.events)
     end
 
+    test "tag that is not valid UTF-8 when read as UTF-8 is built as before" do
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "${hostname}.$1", head: "hostname_command echo x"))
+      # Such as the output of a hostname command that is not valid UTF-8.
+      d.instance.instance_variable_set(:@hostname, "\xFF".dup.force_encoding("UTF-8"))
+      d.run(default_tag: "input") { d.feed([[event_time, { "message" => "ok" }], [event_time, { "message" => "あ".b }]]) }
+      assert_equal(["\xFF.ok".b, "\xFF.あ".b], d.events.map { |t, _, _| t.b })
+      assert_equal([Encoding::UTF_8, Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
+    end
+
     data(
       "ASCII-8BIT value, batch"  => ["batch", "app.ログ", "ログ".b],
       "ASCII-8BIT value, record" => ["record", "app.ログ", "ログ".b],

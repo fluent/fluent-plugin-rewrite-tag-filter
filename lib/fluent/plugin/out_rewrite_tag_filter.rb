@@ -146,22 +146,26 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return nil, nil
   end
 
-  # The tag is built from the captures and the placeholders as they are, as before. When a part in ASCII-8BIT cannot be
-  # joined with a part in UTF-8, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture
-  # in UTF-8, the parts in ASCII-8BIT are read as UTF-8 and the tag is built again.
+  # The tag is built from the parts as they are, as before. When a part in ASCII-8BIT cannot be joined with the rest of
+  # the tag, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture in UTF-8, the parts
+  # in ASCII-8BIT are read as UTF-8 and the tag is built again. If that tag is not valid UTF-8, the tag is built as
+  # before, reading only the captures that are valid UTF-8 as UTF-8.
   def expand_tag(rewritetag, backreference_table, placeholder, tag)
     unknown = []
     begin
       expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
-    rescue Encoding::CompatibilityError => e
+    rescue Encoding::CompatibilityError
       unknown.clear
-      # The tag is checked as UTF-8 as a whole, not part by part, because a character can be split between two captures,
-      # such as for `tag ログ.$1$2` with `/^(.)(.*)$/`. A part with non-ASCII characters in another encoding raises again.
+      # The tag is checked as a whole, because a character can be split between two captures, such as for `ログ.$1$2`.
       utf8_tag = expand_tag_once(rewritetag, backreference_table, placeholder, unknown) do |value|
         value.encoding == Encoding::ASCII_8BIT ? value.dup.force_encoding(Encoding::UTF_8) : value
       end
-      raise e unless utf8_tag.valid_encoding?
-      utf8_tag
+      return utf8_tag if utf8_tag.valid_encoding?
+      raise unless backreference_table
+      unknown.clear
+      # Not Hash#transform_values, which needs Ruby 2.4: Fluentd up to 1.8 runs on Ruby 2.1.
+      utf8_table = backreference_table.map { |key, value| [key, binary_as_utf8(value)] }.to_h
+      expand_tag_once(rewritetag, utf8_table, placeholder, unknown)
     end
   ensure
     # Warned after the last pass, so it is warned once even when the tag is built again, and also when building the tag
@@ -213,12 +217,17 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     value.is_a?(String) && value.encoding == Encoding::ASCII_8BIT && !value.ascii_only?
   end
 
+  def binary_as_utf8(value)
+    return value unless binary_with_non_ascii?(value)
+    utf8 = value.dup.force_encoding(Encoding::UTF_8)
+    utf8.valid_encoding? ? utf8 : value
+  end
+
   # capitalize changes only the ASCII letters of an ASCII-8BIT capture, so "émile" stays "émile". Capitalize a capture
   # that is valid UTF-8 as UTF-8, and keep it in ASCII-8BIT, so the tag is built from the same encoding as before.
   def capitalize_capture(value)
-    return value.capitalize unless binary_with_non_ascii?(value)
-    utf8 = value.dup.force_encoding(Encoding::UTF_8)
-    return value.capitalize unless utf8.valid_encoding?
+    utf8 = binary_as_utf8(value)
+    return value.capitalize if utf8.equal?(value)
     utf8.capitalize.force_encoding(Encoding::ASCII_8BIT)
   end
 
