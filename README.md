@@ -310,6 +310,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.access.ExampleMail"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   remove_tag_prefix apache
   <rule>
     key     domain
@@ -321,6 +322,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.access.ExampleMail"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   remove_tag_regexp /^apache\./
   <rule>
     key     domain
@@ -343,6 +345,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.ExampleMail.app30-124.foo.com" when hostname is "app30-124.foo.com"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   <rule>
     key     domain
     pattern ^(mail)\.(example)\.com$
@@ -353,6 +356,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.ExampleMail.app30-124" when hostname is "app30-124.foo.com"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   hostname_command hostname -s
   <rule>
     key     domain
