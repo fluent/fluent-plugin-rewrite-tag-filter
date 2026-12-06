@@ -71,7 +71,13 @@ LogFormat "%v %t %>s %U" fluent_vhost
 CustomLog "/var/log/httpd/fluent_vhost.log" fluent_vhost
 ```
 
-A virtual host that has its own `CustomLog` does not use the server-wide `CustomLog`, so its requests do not reach this log. Add the `CustomLog` line above inside such a `<VirtualHost>` as well, keeping its existing `CustomLog`.
+Use the directory of your other Apache logs, such as `/var/log/apache2` on Debian and Ubuntu, and set `path` in `<source>` to the same file.
+
+`%v` logs the `ServerName` of the virtual host as written in the Apache config. A request for a `ServerAlias` name is logged with that `ServerName`, and a request for an unknown host is logged with the `ServerName` of the default virtual host. The patterns on `domain` are case-sensitive.
+
+A virtual host that has its own `CustomLog` or `TransferLog` does not use the server-wide `CustomLog`, so its requests do not reach this log. Add the `CustomLog` line above inside such a `<VirtualHost>` as well, keeping its existing log.
+
+On Apache 2.4.19 and later, you can write `GlobalLog` instead of `CustomLog` in the line above. Virtual hosts with their own logs also write to a `GlobalLog`, so then do not add the line inside any `<VirtualHost>`. Otherwise their requests are logged twice.
 
 For example, `mail.example.com [10/Oct/2000:13:55:36 -0700] 200 /index` is routed to `site.ExampleMail`.
 
