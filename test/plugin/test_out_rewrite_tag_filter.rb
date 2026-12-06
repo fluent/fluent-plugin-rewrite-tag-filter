@@ -728,6 +728,21 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(expected_events, d.events)
     end
 
+    # An empty label goes to the same router as no label, so the events for the same tag stay in one batch, in order.
+    test "an empty label and no label are emitted in one batch in batch mode" do
+      conf = rule_conf(key: "group", pattern: "/^a$/", tag: "out", head: "emit_mode batch") +
+             rule_conf(key: "group", pattern: "/^b$/", tag: "out", label: '""')
+      time = event_time
+      d = create_driver(conf)
+      mock.proxy(d.instance.router).emit_stream("out", anything).times(1)
+      d.run(default_tag: "input") do
+        d.feed([[time, { "group" => "a", "id" => 1 }],
+                [time, { "group" => "b", "id" => 2 }],
+                [time, { "group" => "a", "id" => 3 }]])
+      end
+      assert_equal([1, 2, 3], d.events.map { |_tag, _time, record| record["id"] })
+    end
+
     sub_test_case "emit_mode" do
       test "record" do
         conf = %[

@@ -106,7 +106,8 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
       if new_event_streams.nil?
         get_router(rewrited_label).emit(rewrited_tag, time, record)
       else
-        new_event_streams[rewrited_label][rewrited_tag].add(time, record)
+        # An empty label goes to the same router as no label, so they share a batch.
+        new_event_streams[rewrited_label == "" ? nil : rewrited_label][rewrited_tag].add(time, record)
       end
     end
     if !new_event_streams.nil?
