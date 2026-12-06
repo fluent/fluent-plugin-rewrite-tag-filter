@@ -64,16 +64,38 @@ For more details, see [Plugin Management](https://docs.fluentd.org/deployment/pl
 
 ### Usage
 
-It's a sample to exclude some static file log before split tag by domain.
+This example drops requests for some static file extensions (images, PDFs, and ZIP archives), non-200 responses, and virtual hosts that do not end with `.com`, then routes the remaining requests by virtual host. On Debian and Ubuntu, configure Apache to log the virtual host name (`%v`), final status (`%>s`), and URL path (`%U`) in a separate access log:
+
+```apache
+LogFormat "%v %t %>s %U" fluent_vhost
+CustomLog "/var/log/apache2/vhost_access.log" fluent_vhost
+```
+
+On RHEL-family systems, use `/var/log/httpd/vhost_access_log` in both `CustomLog` and the `<source>` `path` below.
+
+The user that runs Fluentd must be able to read this log. fluent-package runs Fluentd as `_fluentd` on Debian and Ubuntu and as `fluentd` on RHEL-family systems, and these users cannot read `/var/log/apache2` or `/var/log/httpd` by default. On Debian and Ubuntu, you can add `_fluentd` to the `adm` group and restart Fluentd. On RHEL-family systems, `/var/log/httpd` is open only to root, so `fluentd` needs access to that directory. See [the `in_tail` FAQ](https://docs.fluentd.org/input/tail#intail-shows-pathtofile-unreadable-log-message-why) for other ways, such as the `cap_dac_read_search` capability.
+
+Debian and Ubuntu also have `other_vhosts_access.log`, but it only has the virtual hosts without their own log, and the default sites have their own `access.log`, so it is not used here.
+
+`%v` logs the `ServerName` of the virtual host as written in the Apache config. A request for a `ServerAlias` name is logged with that `ServerName`, and a request for an unknown host is logged with the `ServerName` of the default virtual host. The patterns on `domain` are case-sensitive.
+
+A virtual host that has its own `CustomLog` or `TransferLog` does not use the server-wide `CustomLog`, so its requests do not reach this log. Add the `CustomLog` line above inside such a `<VirtualHost>` as well, keeping its existing log.
+
+On Apache 2.4.19 and later, you can write `GlobalLog` instead of `CustomLog` in the line above. Virtual hosts with their own logs also write to a `GlobalLog`, so then do not add the line inside any `<VirtualHost>`. Otherwise their requests are logged twice.
+
+For example, `mail.example.com [10/Oct/2000:13:55:36 -0700] 200 /index` is routed to `site.ExampleMail`.
 
 ```
 <source>
   @type tail
-  path /var/log/httpd/access_log
-  format apache2
-  time_format %d/%b/%Y:%H:%M:%S %z
+  path /var/log/apache2/vhost_access.log
+  <parse>
+    @type regexp
+    expression /^(?<domain>\S+) \[(?<time>[^\]]+)\] (?<status>\d{3}) (?<path>.*)$/
+    time_format %d/%b/%Y:%H:%M:%S %z
+  </parse>
   tag td.apache.access
-  pos_file /var/log/td-agent/apache_access.pos
+  pos_file /var/log/fluent/vhost_access.pos
 </source>
 
 # "capitalize_regex_backreference yes" converts the first character of every matched backreference to upper case and the rest to lower case. ex: maps -> Maps
