@@ -256,8 +256,19 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return hash_table
   end
 
+  # A regexp in UTF-8, such as one for `remove_tag_prefix ログ`, cannot be matched against an ASCII-8BIT tag with
+  # non-ASCII bytes. Such a tag that is valid UTF-8 is matched as UTF-8, and the rest stays in ASCII-8BIT, as it does
+  # for a regexp that is not in UTF-8.
+  def remove_from_tag(tag)
+    if @remove_tag_regexp.encoding == Encoding::UTF_8 && binary_with_non_ascii?(tag)
+      utf8 = tag.dup.force_encoding(Encoding::UTF_8)
+      return utf8.sub(@remove_tag_regexp, '').force_encoding(Encoding::ASCII_8BIT) if utf8.valid_encoding?
+    end
+    tag.sub(@remove_tag_regexp, '')
+  end
+
   def get_placeholder(tag)
-    tag = tag.sub(@remove_tag_regexp, '') if @remove_tag_regexp
+    tag = remove_from_tag(tag) if @remove_tag_regexp
 
     result = {
       '__HOSTNAME__' => @hostname,
