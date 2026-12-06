@@ -805,6 +805,29 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal "com.example", events[0][0]
     end
 
+    # An event whose tag is not changed would come back to the same <match>, so it is not re-emitted, and the later
+    # rules are not tried. With a label, it goes to the label (see "relabel").
+    data(EMIT_MODES)
+    test "an event whose tag is not changed is not re-emitted without a label" do |mode|
+      conf = rule_conf(pattern: "/^(.+)$/", tag: "${tag}", head: "emit_mode #{mode}\n@log_level trace") +
+             rule_conf(pattern: "/^(a|b)$/", tag: "other")
+      d = create_driver(conf)
+      d.run(default_tag: "input") do
+        d.feed({ "message" => "a" })
+        d.feed({ "message" => "b" })
+      end
+      assert_equal([], d.events)
+      assert_equal(2, d.logs.grep(/tag has not been rewritten/).size)
+    end
+
+    data(EMIT_MODES)
+    test "an event whose tag is not changed after remove_tag_prefix is not re-emitted" do |mode|
+      conf = rule_conf(pattern: "/^(.+)$/", tag: "${tag}", head: "emit_mode #{mode}\nremove_tag_prefix other")
+      d = create_driver(conf)
+      d.run(default_tag: "input") { d.feed({ "message" => "a" }) }
+      assert_equal([], d.events)
+    end
+
     test "get_router" do
       conf = %[
         <rule>
@@ -874,6 +897,62 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
         ["zero", time, { "key" => "zero", "message" => "message-6" }],
       ]
       assert_equal(events, expected_events)
+    end
+
+    test "relabel in batch mode" do
+      conf = %[
+          emit_mode batch
+          <rule>
+            key key
+            pattern /^(odd|one)$/
+            tag $1
+            label odd_label
+          </rule>
+          <rule>
+            key key
+            pattern /^(even)$/
+            tag shared
+            label even_label
+          </rule>
+          <rule>
+            key key
+            pattern /^(.*)$/
+            tag $1
+          </rule>
+        ]
+      time = event_time
+      d = create_driver(conf)
+      # The router of each label is looked up once, and the events are emitted per label and tag.
+      mock.proxy(d.instance).get_router("odd_label").times(1) do |router|
+        mock.proxy(router).emit_stream("odd", anything).times(1)
+        mock.proxy(router).emit_stream("one", anything).times(1)
+        router
+      end
+      mock.proxy(d.instance).get_router("even_label").times(1) do |router|
+        mock.proxy(router).emit_stream("shared", anything).times(1)
+        router
+      end
+      mock.proxy(d.instance).get_router(nil).times(1)
+      mock.proxy(d.instance.router).emit_stream("zero", anything).times(1)
+      mock.proxy(d.instance.router).emit_stream("shared", anything).times(1)
+      mock.proxy(d.instance.router).emit(anything, anything, anything).times(0)
+      d.run(default_tag: "input") do
+        d.feed([[time, { "key" => "odd", "message" => "message-1" }],
+                [time, { "key" => "even", "message" => "message-2" }],
+                [time, { "key" => "zero", "message" => "message-3" }],
+                [time, { "key" => "one", "message" => "message-4" }],
+                [time, { "key" => "shared", "message" => "message-5" }],
+                [time, { "key" => "odd", "message" => "message-6" }]])
+      end
+      expected_events = [
+        ["odd", time, { "key" => "odd", "message" => "message-1" }],
+        ["odd", time, { "key" => "odd", "message" => "message-6" }],
+        ["one", time, { "key" => "one", "message" => "message-4" }],
+        ["shared", time, { "key" => "even", "message" => "message-2" }],
+        ["zero", time, { "key" => "zero", "message" => "message-3" }],
+        ["shared", time, { "key" => "shared", "message" => "message-5" }],
+      ]
+      assert_equal(expected_events, d.events)
     end
 
     sub_test_case "emit_mode" do
@@ -991,6 +1070,17 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_match(/key="\$\.log\.name"/, warnings[1])
     end
 
+    # Accessor#keys was added in Fluentd 1.1.0, so Fluentd 1.0 has no reader for it.
+    test "is treated as a missing key without calling Accessor#keys" do
+      d = create_driver(rule_conf(key: "$.log.level", pattern: "/^x$/", tag: "not_x", invert: true))
+      d.instance.instance_variable_get(:@rewriterules).each do |accessor, *|
+        dont_allow(accessor).keys
+      end
+      d.run(default_tag: "input") { 2.times { d.feed({ "log" => "plain" }) } }
+      assert_equal(["not_x", "not_x"], d.events.map(&:first))
+      assert_equal(1, d.logs.grep(/a parent in the nested key cannot be read/).size)
+    end
+
     test "a record that is not a Hash still raises the error as before" do
       d = create_driver(rule_conf(key: "message", pattern: "/(?!)/", tag: "other", invert: true))
       es = Fluent::MultiEventStream.new
@@ -1069,6 +1159,28 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.$1"), [{ "message" => "あ".b }], tag: "元".b)
       assert_equal(["元.あ".b], d.events.map { |t, _, _| t.b })
       assert_equal([], d.error_events)
+    end
+
+    data(
+      "ASCII-8BIT value, batch"  => ["batch", "app.ログ", "ログ".b],
+      "ASCII-8BIT value, record" => ["record", "app.ログ", "ログ".b],
+      "ASCII-8BIT tag, batch"    => ["batch", "app.ログ".b, "ログ"],
+      "ASCII-8BIT tag, record"   => ["record", "app.ログ".b, "ログ"],
+    )
+    test "an event whose tag has the same bytes is not re-emitted" do |(mode, tag, value)|
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "app.$1"), [{ "message" => value }, { "message" => "other" }],
+                    head: "emit_mode #{mode}", tag: tag)
+      assert_equal(["app.other"], d.events.map(&:first))
+    end
+
+    data(
+      "ISO-8859-1 value"             => ["app.ロ", "ロ".b.force_encoding("ISO-8859-1")],
+      "EUC-JP tag, ASCII-8BIT value" => ["app.ロ".encode("EUC-JP"), "ロ".encode("EUC-JP").b],
+      "ASCII-8BIT tag, EUC-JP value" => ["app.ロ".encode("EUC-JP").b, "ロ".encode("EUC-JP")],
+    )
+    test "an event whose tag has the same bytes in other encodings is re-emitted" do |(tag, value)|
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "app.$1"), [{ "message" => value }], tag: tag)
+      assert_equal(["app." + value], d.events.map(&:first))
     end
 
     test "value that is not valid UTF-8 is captured as it is" do

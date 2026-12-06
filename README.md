@@ -15,11 +15,12 @@ This is an output plugin because fluentd's `filter` doesn't allow tag rewrite.
 
 ## Requirements
 
-| fluent-plugin-rewrite-tag-filter | Fluentd    | Ruby   |
-|----------------------------------|------------|--------|
-| >= 3.0.0                         | >= v1.14.0 | >= 2.4 |
-| >= 2.0.0                         | >= v0.14.2 | >= 2.1 |
-| < 2.0.0                          | >= v0.12.0 | >= 1.9 |
+| fluent-plugin-rewrite-tag-filter | Fluentd     | Ruby   |
+|----------------------------------|-------------|--------|
+| >= 3.0.0                         | >= v1.14.0  | >= 2.4 |
+| >= 2.1.0                         | >= v1.0.1   | >= 2.1 |
+| 2.0.x                            | >= v0.14.20 | >= 2.1 |
+| < 2.0.0                          | >= v0.12.0  | >= 1.9 |
 
 ## Installation
 
@@ -208,7 +209,7 @@ Alternatively, put `record_modifier` or `record_transformer` in front of this pl
 
 `in_tail` gives values in ASCII-8BIT when `encoding` is not set. Such a value is read as UTF-8 when the pattern is in UTF-8, such as a pattern with non-ASCII characters or `\p{Han}`, so the pattern can match it. The bytes that are not valid UTF-8 are replaced with `?`, as in a string with an invalid encoding, and the captures get the `?` too: `pattern /^(\S+) エラー/` with `tag t.$1` gives `t.caf?` for `"caf\xE9 エラー"`. A pattern in another encoding, such as a pattern with only ASCII characters, matches the bytes as before.
 
-A capture from such a value is put into the tag as it is, as before. When it cannot be joined with the rest of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8. With `capitalize_regex_backreference`, a capture that is valid UTF-8 is capitalized as UTF-8, as it is for a value in UTF-8. This changes the tags from before: `émile` becomes `Émile` instead of `émile`, and `aÉ` becomes `Aé` instead of `AÉ`. A capture that is not valid UTF-8, such as Latin-1 bytes, has only its ASCII letters changed, as before.
+A capture from such a value is put into the tag as it is, as before. When it cannot be joined with the rest of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8. With `capitalize_regex_backreference`, a capture that is valid UTF-8 is capitalized as UTF-8, as it is for a value in UTF-8. This changes the tags from before: `émile` becomes `Émile` instead of `émile`, and `aÉ` becomes `Aé` instead of `AÉ`. Before Ruby 2.4, `String#capitalize` changes only ASCII letters, also in UTF-8, so these tags do not change there. A capture that is not valid UTF-8, such as Latin-1 bytes, has only its ASCII letters changed, as before.
 
 ### Checks at startup
 
@@ -278,7 +279,22 @@ Bracket notation:
 </match>
 ```
 
-These example configurations can process nested attributes like following:
+An element of an Array is read with its index, such as `$.items[0].type` or `$['items'][0]['type']`:
+
+```
+<match app.**>
+  @type rewrite_tag_filter
+  <rule>
+    key $.items[0].type
+    pattern ^(.+)$
+    tag $1.${tag}
+  </rule>
+</match>
+```
+
+For `{"items": [{"type": "login"}, {"type": "logout"}]}` with the tag `app.log`, the key reads `login`, and the tag becomes `login.app.log`.
+
+The dot notation and bracket notation examples above can process nested attributes like following:
 
 ```
 {
@@ -423,6 +439,10 @@ For example, given this configuration:
   </rule>
 </match>
 
+<match web.apache.access>
+  @type stdout
+</match>
+
 <label @other>
   <match other.**>
     @type stdout
@@ -431,7 +451,7 @@ For example, given this configuration:
 ```
 
 message: `{"domain": "www.example.com"}` will get its tag changed to 
-`web.apache.access`, while message 
+`web.apache.access`, which the second `<match>` catches, while message 
 `{"domain": "api.example.com"}` will get its tag changed to `other.api` and
  be sent to label `@other`, which must be defined with `<label>`.
 

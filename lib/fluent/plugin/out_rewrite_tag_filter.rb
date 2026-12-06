@@ -6,7 +6,7 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
   helpers :event_emitter, :record_accessor, :metrics
 
-  desc 'Capitalize letter for every matched regex backreference.'
+  desc "Convert the first character of every matched regex backreference to upper case and the rest to lower case, as Ruby's String#capitalize does."
   config_param :capitalize_regex_backreference, :bool, :default => false
   desc 'Remove tag prefix for tag placeholder.'
   config_param :remove_tag_prefix, :string, :default => nil
@@ -18,7 +18,7 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
   config_param :emit_mode, :enum, list: [:record, :batch], default: :batch
 
   config_section :rule, param_name: :rules, multi: true do
-    desc "The field name to which the regular expression is applied"
+    desc "The field name to which the regular expression is applied. A value that is not a String is converted with Ruby's to_s before matching."
     config_param :key, :string
     desc "The regular expression"
     config_param :pattern, :regexp
@@ -122,7 +122,7 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
     es.each do |time, record|
       rewrited_tag, rewrited_label  = rewrite_tag(tag, record, placeholder)
-      if (rewrited_tag.nil? || tag == rewrited_tag) && rewrited_label.nil?
+      if (rewrited_tag.nil? || same_tag?(tag, rewrited_tag)) && rewrited_label.nil?
         # rewrite_tag returns a nil tag only when no rule matched.
         rewrited_tag.nil? ? dropped_unmatched += 1 : dropped_unchanged_tag += 1
         log.trace("rewrite_tag_filter: tag has not been rewritten", record)
@@ -150,6 +150,15 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     @dropped_unchanged_tag_records_metrics.add(dropped_unchanged_tag) if dropped_unchanged_tag > 0
   ensure
     @reemitted_records_metrics.add(reemitted) if reemitted > 0
+  end
+
+  # A tag built from an ASCII-8BIT capture is ASCII-8BIT, and String#== is false for the same non-ASCII bytes in UTF-8 and
+  # ASCII-8BIT, so compare the bytes for these two encodings. In other encodings the same bytes can be different text.
+  def same_tag?(tag, rewrited_tag)
+    return true if tag == rewrited_tag
+    return false unless (tag.encoding == Encoding::UTF_8 && rewrited_tag.encoding == Encoding::ASCII_8BIT) ||
+                        (tag.encoding == Encoding::ASCII_8BIT && rewrited_tag.encoding == Encoding::UTF_8)
+    tag.b == rewrited_tag.b
   end
 
   def rewrite_tag(tag, record, placeholder)
@@ -210,9 +219,9 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
       record_accessor.call(record)
     rescue TypeError => e
       # A nested key whose parent cannot be read with the next key, such as $.log.level for {"log": "text"} or
-      # {"log": ["x"]}, is treated as a missing key. Accessor#keys is an Array only for a nested key. Other errors, such
-      # as a top-level key for a record that is not a Hash, are raised as before.
-      raise unless record.is_a?(Hash) && record_accessor.keys.is_a?(Array)
+      # {"log": ["x"]}, is treated as a missing key. A top-level key does not raise TypeError for a plain Hash.
+      # Other errors, such as a top-level key for a record that is not a Hash, are raised as before.
+      raise unless record.is_a?(Hash)
       warn_unreadable_key(record_accessor, e)
       nil
     end
