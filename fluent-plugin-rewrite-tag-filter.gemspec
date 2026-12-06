@@ -9,15 +9,20 @@ Gem::Specification.new do |s|
   s.homepage    = "https://github.com/fluent/fluent-plugin-rewrite-tag-filter"
   s.summary     = %q{Fluentd Output filter plugin. It has designed to rewrite tag like mod_rewrite. Re-emmit a record with rewrited tag when a value matches/unmatches with the regular expression. Also you can change a tag from apache log by domain, status-code(ex. 500 error), user-agent, request-uri, regex-backreference and so on with regular expression.}
 
-  # List the files with Dir.glob, not git, so that the gem has the same files
-  # when it is built from a source archive without .git.
-  # A new file outside these patterns is not packaged; add it here.
-  s.files         = Dir.glob(%w[
-    .github/**/*.{yml,yaml} .gitignore Gemfile LICENSE.txt README.md Rakefile
-    example.conf example2.conf fluent-plugin-rewrite-tag-filter.gemspec
-    lib/**/*.rb test/**/*.rb
-  ]).sort
-  s.test_files    = Dir.glob("test/**/*.rb").sort
+  # A source archive has no .git. List the same files with patterns there.
+  # A new file outside these patterns is packaged only from a git checkout;
+  # add it here to package it from a source archive too.
+  files = if File.exist?(File.join(__dir__, ".git"))
+    IO.popen(%w[git ls-files -z], chdir: __dir__, &:read).split("\0")
+  else
+    Dir.glob(%w[
+      .github/**/*.{yml,yaml} .gitignore Gemfile LICENSE.txt README.md Rakefile
+      example.conf example2.conf fluent-plugin-rewrite-tag-filter.gemspec
+      lib/**/*.rb test/**/*.rb
+    ]).sort
+  end
+  s.files         = files
+  s.test_files    = files.grep(%r{\Atest/.*\.rb\z})
   s.require_paths = ["lib"]
 
   s.add_development_dependency "test-unit", ">= 3.1.0"
