@@ -73,6 +73,8 @@ CustomLog "/var/log/apache2/vhost_access.log" fluent_vhost
 
 On RHEL-family systems, use `/var/log/httpd/vhost_access_log` in both `CustomLog` and the `<source>` `path` below.
 
+The user that runs Fluentd must be able to read this log. fluent-package runs Fluentd as `_fluentd` on Debian and Ubuntu and as `fluentd` on RHEL-family systems, and these users cannot read `/var/log/apache2` or `/var/log/httpd` by default. On Debian and Ubuntu, you can add `_fluentd` to the `adm` group and restart Fluentd. On RHEL-family systems, `/var/log/httpd` is open only to root, so `fluentd` needs access to that directory. See [the `in_tail` FAQ](https://docs.fluentd.org/input/tail#intail-shows-pathtofile-unreadable-log-message-why) for other ways, such as the `cap_dac_read_search` capability.
+
 Debian and Ubuntu also have `other_vhosts_access.log`, but it only has the virtual hosts without their own log, and the default sites have their own `access.log`, so it is not used here.
 
 `%v` logs the `ServerName` of the virtual host as written in the Apache config. A request for a `ServerAlias` name is logged with that `ServerName`, and a request for an unknown host is logged with the `ServerName` of the default virtual host. The patterns on `domain` are case-sensitive.
