@@ -1024,21 +1024,12 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
 
     # Such as a tag built by an earlier rule with `tag $1.app` from a value in ASCII-8BIT.
     data(
-      "remove_tag_prefix"                    => ["remove_tag_prefix ログ", "ログ.app", "app.x"],
-      "remove_tag_regexp in UTF-8"           => ["remove_tag_regexp /^\\p{Katakana}+\\./", "ログ.app", "app.x"],
-      "remove_tag_regexp matching the bytes" => ["remove_tag_regexp /^.{3}/", "ログ.app", "グ.app.x"],
-    )
-    test "part removed from an ASCII-8BIT tag" do |(head, tag, expected)|
-      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.x"), [{ "message" => "a" }], head: head, tag: tag.b)
-      assert_equal([expected.b], d.events.map { |t, _, _| t.b })
-    end
-
-    data(
-      "ASCII-8BIT tag, prefix with only ASCII characters" => ["remove_tag_prefix app", "app.アプリ".b, "アプリ.x"],
-      "ASCII-8BIT tag, prefix with non-ASCII characters"  => ["remove_tag_prefix ログ", "ログ.アプリ".b, "アプリ.x"],
-      "ASCII-8BIT tag, prefix not matched"                => ["remove_tag_prefix ログ", "app.アプリ".b, "app.アプリ.x"],
-      "ASCII-8BIT tag, remove_tag_regexp in UTF-8"        => ["remove_tag_regexp /^\\p{Katakana}+\\./", "ログ.アプリ".b, "アプリ.x"],
-      "UTF-8 tag, prefix with non-ASCII characters"       => ["remove_tag_prefix ログ", "ログ.アプリ", "アプリ.x"],
+      "ASCII-8BIT tag, prefix with only ASCII characters"    => ["remove_tag_prefix app", "app.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix with non-ASCII characters"     => ["remove_tag_prefix ログ", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix not matched"                   => ["remove_tag_prefix ログ", "app.アプリ".b, "app.アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp in UTF-8"           => ["remove_tag_regexp /^\\p{Katakana}+\\./", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp matching the bytes" => ["remove_tag_regexp /^.{3}/", "ログ.アプリ".b, "グ.アプリ.x"],
+      "UTF-8 tag, prefix with non-ASCII characters"          => ["remove_tag_prefix ログ", "ログ.アプリ", "アプリ.x"],
     )
     test "rest of the tag keeps the encoding of the tag" do |(head, tag, expected)|
       encoding = tag.encoding

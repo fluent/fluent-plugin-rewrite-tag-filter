@@ -260,11 +260,8 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
   # non-ASCII bytes. Such a tag that is valid UTF-8 is matched as UTF-8, and the rest stays in ASCII-8BIT, as it does
   # for a regexp that is not in UTF-8.
   def remove_from_tag(tag)
-    if @remove_tag_regexp.encoding == Encoding::UTF_8 && binary_with_non_ascii?(tag)
-      utf8 = tag.dup.force_encoding(Encoding::UTF_8)
-      return utf8.sub(@remove_tag_regexp, '').force_encoding(Encoding::ASCII_8BIT) if utf8.valid_encoding?
-    end
-    tag.sub(@remove_tag_regexp, '')
+    value = @remove_tag_regexp.encoding == Encoding::UTF_8 ? binary_as_utf8(tag) : tag
+    value.sub(@remove_tag_regexp, '').force_encoding(tag.encoding)
   end
 
   def get_placeholder(tag)
