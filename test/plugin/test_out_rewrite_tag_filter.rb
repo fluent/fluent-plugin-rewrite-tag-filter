@@ -1022,6 +1022,41 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(["app." + value], d.events.map(&:first))
     end
 
+    # Such as a tag built by an earlier rule with `tag $1.app` from a value in ASCII-8BIT.
+    data(
+      "ASCII-8BIT tag, prefix with only ASCII characters"    => ["remove_tag_prefix app", "app.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix with non-ASCII characters"     => ["remove_tag_prefix ログ", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix not matched"                   => ["remove_tag_prefix ログ", "app.アプリ".b, "app.アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp in UTF-8"           => ["remove_tag_regexp /^\\p{Katakana}+\\./", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp matching the bytes" => ["remove_tag_regexp /^.{3}/", "ログ.アプリ".b, "グ.アプリ.x"],
+      "UTF-8 tag, prefix with non-ASCII characters"          => ["remove_tag_prefix ログ", "ログ.アプリ", "アプリ.x"],
+    )
+    test "rest of the tag keeps the encoding of the tag" do |(head, tag, expected)|
+      encoding = tag.encoding
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.x"), [{ "message" => "a" }], head: head, tag: tag)
+      assert_equal([expected.b], d.events.map { |t, _, _| t.b })
+      assert_equal([encoding], d.events.map { |t, _, _| t.encoding })
+      assert_equal(encoding, tag.encoding)
+    end
+
+    data(EMIT_MODES)
+    test "an event whose ASCII-8BIT tag is not changed after a prefix with non-ASCII characters is removed is not re-emitted" do |mode|
+      rules = rule_conf(pattern: "/^a$/", tag: "ログ.${tag}") + rule_conf(pattern: "/^b$/", tag: "other")
+      %w(ログ.app ログ.アプリ).each do |tag|
+        d = run_rules(rules, [{ "message" => "a" }, { "message" => "b" }],
+                      head: "remove_tag_prefix ログ\nemit_mode #{mode}", tag: tag.b)
+        assert_equal(["other"], d.events.map(&:first))
+      end
+    end
+
+    test "ASCII-8BIT tag that is not valid UTF-8 with a prefix with non-ASCII characters to remove fails as before" do
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.x", head: "remove_tag_prefix ログ"))
+      assert_raise(Encoding::CompatibilityError) do
+        d.run(default_tag: "ログ.\xFF".b) { d.feed({ "message" => "a" }) }
+      end
+      assert_equal([], d.events)
+    end
+
     test "value that is not valid UTF-8 is captured as it is" do
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => "caf\xE9 au lait".b }])
       assert_equal(["t.caf\xE9".b], d.events.map(&:first))
