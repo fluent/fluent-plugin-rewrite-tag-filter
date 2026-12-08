@@ -57,7 +57,7 @@ For more details, see [Plugin Management](https://docs.fluentd.org/deployment/pl
 * **pattern** (regexp) (required): The regular expression.
   `/regexp/` is preferred because `/regexp/` style can support character classes such as `/[a-z]/`.
   The pattern without slashes will cause errors if you use patterns start with character classes.
-* **tag** (string) (required): New tag
+* **tag** (string) (required): New tag. A backreference to a capture group that the pattern does not have, such as `$0` or `$3` for a pattern with two groups, expands to an empty string, and a warning is logged at startup (see "Checks at startup").
 * **label** (string) (optional): New label. If specified, label can be changed per-rule.
 * **invert** (bool) (optional): If true, rewrite tag when unmatch pattern
   * Default value: `false`
@@ -235,6 +235,19 @@ A tag can be in ASCII-8BIT too, when a rule puts a capture with non-ASCII bytes 
 
 This plugin treats a tag in ASCII-8BIT and a tag in UTF-8 with the same bytes, such as `app.あ`, as unchanged, so a rule without `label` drops the event, as for any unchanged tag. A regexp `<match>`, which Fluentd v1.11.2 and later support, can tell them apart. For example, `<match /^app\..$/>` matches `app.あ` in UTF-8, where `あ` is one character, but not in ASCII-8BIT, where it is three bytes. So an event whose tag is rewritten from `app.あ` in ASCII-8BIT to `app.あ` in UTF-8 is dropped, even when this `<match>` matches only the new tag. To keep it, set `label` in the `<rule>`, such as `label @OUT`, and put a `<match>` that writes out the event in `<label @OUT>`. Every event rewritten by this rule then goes to `@OUT`. Use a pattern that matches the new tag in both encodings, such as `<match app.**>`. In that label, a `<filter>` or `<match>` with non-ASCII characters, such as `<match app.あ>`, raises `Encoding::CompatibilityError` for a tag in ASCII-8BIT. If `@OUT` sends the event back to this rule, the event loops.
 
+### Checks at startup
+
+The rules are checked at startup. A setting that may not do what you meant is reported with a warning, and Fluentd keeps starting:
+
+- A backreference to a capture group that the pattern does not have, such as `$0`, `$01`, or `$3` for a pattern with two groups. It expands to an empty string.
+- A backreference in an invert rule. An invert rule has no captures, so it stays in the tag as written.
+- Text that looks like a placeholder but is not one (see "Tag placeholder").
+- An empty tag.
+
+The following settings are certainly broken. They are reported with a warning for now, and the next major version will stop the startup with a configuration error:
+
+- A range in `${tag_parts[n]}` or `__TAG_PARTS[n]__`, such as `${tag_parts[0..2]}`. A tag that has a range with one-digit numbers in both forms, such as `t.${tag_parts[0..1]}.__TAG_PARTS[0..1]__`, already stops the startup, as in the earlier versions.
+
 ### Nested attributes
 
 Dot notation:
@@ -306,7 +319,9 @@ It is supported these placeholder for new_tag (rewritten tag).
 The placeholder of `${tag_parts[n]}` and `__TAG_PARTS[n]__` acts accessing the index which split the tag with "." (dot).  
 For example with `td.apache.access` tag, it will get `td` by `${tag_parts[0]}` and `apache` by `${tag_parts[1]}`.
 
-**Note** Currently, range expression ```${tag_parts[0..2]}``` is not supported.
+**Note** Currently, range expression ```${tag_parts[0..2]}``` is not supported. A warning is logged at startup when it is used, and the next major version will stop the startup (see "Checks at startup").
+
+Placeholder names are case-sensitive. A warning is logged at startup when the tag has text that looks like a placeholder but is not one of the above: `${...}`, or `__TAG__`, `__HOSTNAME__` or `__TAG_PARTS[n]__` in another case. Other text between double underscores, such as `app__web__log`, is a plain tag. `${unknown}`, `__UNKNOWN__` and `${tag_parts[01]}` expand to an empty string, and `${TAG}`, `__tag__` and `${tag_parts[-1]}` stay in the tag as written.
 
 #### Placeholder Options
 
