@@ -1,6 +1,7 @@
 require 'helper'
 require 'tmpdir'
 require 'shellwords'
+require 'fluent/version'
 
 class RewriteTagFilterOutputTest < Test::Unit::TestCase
   def setup
@@ -265,11 +266,18 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
         data(
           "defined label" => "@DEFINED",
           "@ERROR"        => "@ERROR",
-          "@ROOT"         => "@ROOT",
           'label ""'      => '""',
         )
         test "label that can be routed" do |label|
           assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: label)) }
+        end
+
+        test "label @ROOT is the root router since Fluentd 1.14.0, and must be defined with <label @ROOT> before that" do
+          if Gem::Version.new(Fluent::VERSION) >= Gem::Version.new("1.14.0")
+            assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
+          else
+            assert_broken(/label @ROOT is not defined/) { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
+          end
         end
 
         test "undefined label is only warned with several workers, because it may be defined for another worker" do

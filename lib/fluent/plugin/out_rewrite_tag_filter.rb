@@ -304,9 +304,10 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
     # @ERROR is set up after the other <label> sections are configured and before the top level, so it can be looked up
     # only from the top level. Without a root agent, as in a test that does not call Fluent::Test.setup, no label can
-    # be looked up.
+    # be looked up. @ROOT is the root router since Fluentd 1.14.0, and before that it is a label that must be defined
+    # with <label @ROOT>, so it is checked like the other labels.
     label = rule.label
-    if label && !label.empty? && label != '@ROOT' && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
+    if label && !label.empty? && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
       begin
         event_emitter_router(label)
       rescue ArgumentError
