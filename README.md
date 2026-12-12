@@ -65,16 +65,38 @@ For more details, see [Plugin Management](https://docs.fluentd.org/deployment/pl
 
 ### Usage
 
-It's a sample to exclude some static file log before split tag by domain.
+This example drops requests for some static file extensions (images, PDFs, and ZIP archives), non-200 responses, and virtual hosts that do not end with `.com`, then routes the remaining requests by virtual host. On Debian and Ubuntu, configure Apache to log the virtual host name (`%v`), final status (`%>s`), and URL path (`%U`) in a separate access log:
+
+```apache
+LogFormat "%v %t %>s %U" fluent_vhost
+CustomLog "/var/log/apache2/vhost_access.log" fluent_vhost
+```
+
+On RHEL-family systems, use `/var/log/httpd/vhost_access_log` in both `CustomLog` and the `<source>` `path` below.
+
+The user that runs Fluentd must be able to read this log. fluent-package runs Fluentd as `_fluentd` on Debian and Ubuntu and as `fluentd` on RHEL-family systems, and these users cannot read `/var/log/apache2` or `/var/log/httpd` by default. On Debian and Ubuntu, you can add `_fluentd` to the `adm` group and restart Fluentd. On RHEL-family systems, `/var/log/httpd` is open only to root, so `fluentd` needs access to that directory. See [the `in_tail` FAQ](https://docs.fluentd.org/input/tail#intail-shows-pathtofile-unreadable-log-message-why) for other ways, such as the `cap_dac_read_search` capability.
+
+Debian and Ubuntu also have `other_vhosts_access.log`, but it only has the virtual hosts without their own log, and the default sites have their own `access.log`, so it is not used here.
+
+`%v` logs the `ServerName` of the virtual host as written in the Apache config. A request for a `ServerAlias` name is logged with that `ServerName`, and a request for an unknown host is logged with the `ServerName` of the default virtual host. The patterns on `domain` are case-sensitive.
+
+A virtual host that has its own `CustomLog` or `TransferLog` does not use the server-wide `CustomLog`, so its requests do not reach this log. Add the `CustomLog` line above inside such a `<VirtualHost>` as well, keeping its existing log.
+
+On Apache 2.4.19 and later, you can write `GlobalLog` instead of `CustomLog` in the line above. Virtual hosts with their own logs also write to a `GlobalLog`, so then do not add the line inside any `<VirtualHost>`. Otherwise their requests are logged twice.
+
+For example, `mail.example.com [10/Oct/2000:13:55:36 -0700] 200 /index` is routed to `site.ExampleMail`.
 
 ```
 <source>
   @type tail
-  path /var/log/httpd/access_log
-  format apache2
-  time_format %d/%b/%Y:%H:%M:%S %z
+  path /var/log/apache2/vhost_access.log
+  <parse>
+    @type regexp
+    expression /^(?<domain>\S+) \[(?<time>[^\]]+)\] (?<status>\d{3}) (?<path>.*)$/
+    time_format %d/%b/%Y:%H:%M:%S %z
+  </parse>
   tag td.apache.access
-  pos_file /var/log/td-agent/apache_access.pos
+  pos_file /var/log/fluent/vhost_access.pos
 </source>
 
 # "capitalize_regex_backreference yes" converts the first character of every matched backreference to upper case and the rest to lower case. ex: maps -> Maps
@@ -208,7 +230,11 @@ Alternatively, put `record_modifier` or `record_transformer` in front of this pl
 
 `in_tail` gives values in ASCII-8BIT when `encoding` is not set. Such a value is read as UTF-8 when the pattern is in UTF-8, such as a pattern with non-ASCII characters or `\p{Han}`, so the pattern can match it. The bytes that are not valid UTF-8 are replaced with `?`, as in a string with an invalid encoding, and the captures get the `?` too: `pattern /^(\S+) エラー/` with `tag t.$1` gives `t.caf?` for `"caf\xE9 エラー"`. A pattern in another encoding, such as a pattern with only ASCII characters, matches the bytes as before.
 
-A capture from such a value is put into the tag as it is, as before. When it cannot be joined with the rest of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8. With `capitalize_regex_backreference`, a capture that is valid UTF-8 is capitalized as UTF-8, as it is for a value in UTF-8. This changes the tags from before: `émile` becomes `Émile` instead of `émile`, and `aÉ` becomes `Aé` instead of `AÉ`. Before Ruby 2.4, `String#capitalize` changes only ASCII letters, also in UTF-8, so these tags do not change there. A capture that is not valid UTF-8, such as Latin-1 bytes, has only its ASCII letters changed, as before.
+A capture from such a value is put into the tag as it is, as before. When a part in ASCII-8BIT cannot be joined with the rest of the tag, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `tag ${tag}.$1` with a capture in UTF-8, the parts in ASCII-8BIT are read as UTF-8 and the tag is built again. A character split between two captures is whole in the tag. If the tag is still not valid UTF-8 and the rule has captures, the tag is built as before, reading only the captures that are valid UTF-8 as UTF-8. If that fails too, the error is raised as before. With `capitalize_regex_backreference`, a capture that is valid UTF-8 is capitalized as UTF-8, as it is for a value in UTF-8. This changes the tags from before: `émile` becomes `Émile` instead of `émile`, and `aÉ` becomes `Aé` instead of `AÉ`. Before Ruby 2.4, `String#capitalize` changes only ASCII letters, also in UTF-8, so these tags do not change there. A capture that is not valid UTF-8, such as Latin-1 bytes, has only its ASCII letters changed, as before.
+
+A tag can be in ASCII-8BIT too, when a rule puts a capture with non-ASCII bytes into it, such as `pattern /^(.+)$/` with `tag $1.app`. A later rewrite_tag_filter may remove a part of such a tag with `remove_tag_prefix` or `remove_tag_regexp` in UTF-8. Examples are `remove_tag_prefix ログ` and `remove_tag_regexp /^\p{Katakana}+\./`. Then the tag is read as UTF-8 to remove the part. The rest of the tag stays in ASCII-8BIT, as it does with a prefix with only ASCII characters. If the tag is not valid UTF-8, `Encoding::CompatibilityError` is raised as before. A `remove_tag_regexp` in another encoding matches the bytes as before. For example, `/^.{2}\./` removes `ログ.` from `ログ.app` in UTF-8, but nothing from the same tag in ASCII-8BIT.
+
+This plugin treats a tag in ASCII-8BIT and a tag in UTF-8 with the same bytes, such as `app.あ`, as unchanged, so a rule without `label` drops the event, as for any unchanged tag. A regexp `<match>`, which Fluentd v1.11.2 and later support, can tell them apart. For example, `<match /^app\..$/>` matches `app.あ` in UTF-8, where `あ` is one character, but not in ASCII-8BIT, where it is three bytes. So an event whose tag is rewritten from `app.あ` in ASCII-8BIT to `app.あ` in UTF-8 is dropped, even when this `<match>` matches only the new tag. To keep it, set `label` in the `<rule>`, such as `label @OUT`, and put a `<match>` that writes out the event in `<label @OUT>`. Every event rewritten by this rule then goes to `@OUT`. Use a pattern that matches the new tag in both encodings, such as `<match app.**>`. In that label, a `<filter>` or `<match>` with non-ASCII characters, such as `<match app.あ>`, raises `Encoding::CompatibilityError` for a tag in ASCII-8BIT. If `@OUT` sends the event back to this rule, the event loops.
 
 ### Checks at startup
 
@@ -327,6 +353,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.access.ExampleMail"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   remove_tag_prefix apache
   <rule>
     key     domain
@@ -338,6 +365,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.access.ExampleMail"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   remove_tag_regexp /^apache\./
   <rule>
     key     domain
@@ -360,6 +388,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.ExampleMail.app30-124.foo.com" when hostname is "app30-124.foo.com"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   <rule>
     key     domain
     pattern ^(mail)\.(example)\.com$
@@ -370,6 +399,7 @@ It's a sample to rewrite a tag with placeholder.
 # It will get "rewritten.ExampleMail.app30-124" when hostname is "app30-124.foo.com"
 <match apache.access>
   @type rewrite_tag_filter
+  capitalize_regex_backreference yes
   hostname_command hostname -s
   <rule>
     key     domain

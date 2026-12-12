@@ -8,7 +8,8 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   def rule_conf(tag:, key: "message", pattern: "/^(a)(b)$/", label: nil, invert: false, head: "")
-    conf = +"#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n"
+    # Not the unary +, which needs Ruby 2.3.
+    conf = "#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n".dup
     conf << " label #{label}\n" unless label.nil?
     conf << " invert true\n" if invert
     conf << "</rule>\n"
@@ -932,6 +933,29 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(expected_events, d.events)
     end
 
+    # An empty label goes to the same router as no label, so the events for the same tag stay in one batch, in order.
+    test "an empty label and no label are emitted in one batch in batch mode" do
+      conf = rule_conf(key: "group", pattern: "/^a$/", tag: "out", head: "emit_mode batch") +
+             rule_conf(key: "group", pattern: "/^b$/", tag: "out", label: '""')
+      time = event_time
+      d = create_driver(conf)
+      mock.proxy(d.instance.router).emit_stream("out", anything).times(1)
+      d.run(default_tag: "input") do
+        d.feed([[time, { "group" => "a", "id" => 1 }],
+                [time, { "group" => "b", "id" => 2 }],
+                [time, { "group" => "a", "id" => 3 }]])
+      end
+      assert_equal([1, 2, 3], d.events.map { |_tag, _time, record| record["id"] })
+    end
+
+    data(EMIT_MODES)
+    test "an event whose tag is not changed is re-emitted with an empty label" do |mode|
+      conf = rule_conf(pattern: "/^(.+)$/", tag: "${tag}", label: '""', head: "emit_mode #{mode}")
+      d = create_driver(conf)
+      d.run(default_tag: "input") { d.feed({ "message" => "a" }) }
+      assert_equal(["input"], d.events.map(&:first))
+    end
+
     sub_test_case "emit_mode" do
       test "record" do
         conf = %[
@@ -1138,6 +1162,48 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal([], d.error_events)
     end
 
+    # The pattern with non-ASCII characters reads the value as UTF-8, so the capture is in UTF-8.
+    data(
+      "with a capture in UTF-8" => ["/^(あ)/", "${tag}.${tag_parts[0]}.$1", false, "元.元.あ"],
+      "by an invert rule"       => ["/^x$/",  "ログ.${tag}",                 true,  "ログ.元"],
+    )
+    test "ASCII-8BIT tag put into a tag with non-ASCII characters" do |(pattern, rewritetag, invert, expected)|
+      d = run_rules(rule_conf(pattern: pattern, tag: rewritetag, invert: invert), [{ "message" => "あ".b }], tag: "元".b)
+      assert_equal([expected], d.events.map(&:first))
+      assert_equal([Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
+    end
+
+    test "ASCII-only tag in another encoding put into a tag with non-ASCII characters" do
+      # Such as the output of `hostname` when the default external encoding is not UTF-8.
+      d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "ログ.${tag}.$1"), [{ "message" => "あ".b }],
+                    tag: "app".dup.force_encoding("ISO-8859-1"))
+      assert_equal(["ログ.app.あ"], d.events.map(&:first))
+    end
+
+    test "character split between two captures put into a tag with non-ASCII characters" do
+      # "\xE3" and "\x81\x82" are not valid UTF-8 one by one, and "あ" when joined.
+      d = run_rules(rule_conf(pattern: "/^(.)(.*)$/", tag: "ログ.$1$2"), [{ "message" => "あ".b }])
+      assert_equal(["ログ.あ"], d.events.map(&:first))
+    end
+
+    test "part with non-ASCII characters in another encoding fails as before" do
+      # The bytes of "cafÃ©" in ISO-8859-1 are "café" in UTF-8, so only the encoding of the part makes it fail.
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "ログ.$1"))
+      assert_raise(Encoding::CompatibilityError) do
+        d.run(default_tag: "input") { d.feed({ "message" => "caf\xC3\xA9".dup.force_encoding("ISO-8859-1") }) }
+      end
+      assert_equal([], d.events)
+    end
+
+    test "tag that is not valid UTF-8 when read as UTF-8 is built as before" do
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "${hostname}.$1", head: "hostname_command echo x"))
+      # Such as the output of a hostname command that is not valid UTF-8.
+      d.instance.instance_variable_set(:@hostname, "\xFF".dup.force_encoding("UTF-8"))
+      d.run(default_tag: "input") { d.feed([[event_time, { "message" => "ok" }], [event_time, { "message" => "あ".b }]]) }
+      assert_equal(["\xFF.ok".b, "\xFF.あ".b], d.events.map { |t, _, _| t.b })
+      assert_equal([Encoding::UTF_8, Encoding::UTF_8], d.events.map { |t, _, _| t.encoding })
+    end
+
     data(
       "ASCII-8BIT value, batch"  => ["batch", "app.ログ", "ログ".b],
       "ASCII-8BIT value, record" => ["record", "app.ログ", "ログ".b],
@@ -1158,6 +1224,41 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
     test "an event whose tag has the same bytes in other encodings is re-emitted" do |(tag, value)|
       d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "app.$1"), [{ "message" => value }], tag: tag)
       assert_equal(["app." + value], d.events.map(&:first))
+    end
+
+    # Such as a tag built by an earlier rule with `tag $1.app` from a value in ASCII-8BIT.
+    data(
+      "ASCII-8BIT tag, prefix with only ASCII characters"    => ["remove_tag_prefix app", "app.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix with non-ASCII characters"     => ["remove_tag_prefix ログ", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, prefix not matched"                   => ["remove_tag_prefix ログ", "app.アプリ".b, "app.アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp in UTF-8"           => ["remove_tag_regexp /^\\p{Katakana}+\\./", "ログ.アプリ".b, "アプリ.x"],
+      "ASCII-8BIT tag, remove_tag_regexp matching the bytes" => ["remove_tag_regexp /^.{3}/", "ログ.アプリ".b, "グ.アプリ.x"],
+      "UTF-8 tag, prefix with non-ASCII characters"          => ["remove_tag_prefix ログ", "ログ.アプリ", "アプリ.x"],
+    )
+    test "rest of the tag keeps the encoding of the tag" do |(head, tag, expected)|
+      encoding = tag.encoding
+      d = run_rules(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.x"), [{ "message" => "a" }], head: head, tag: tag)
+      assert_equal([expected.b], d.events.map { |t, _, _| t.b })
+      assert_equal([encoding], d.events.map { |t, _, _| t.encoding })
+      assert_equal(encoding, tag.encoding)
+    end
+
+    data(EMIT_MODES)
+    test "an event whose ASCII-8BIT tag is not changed after a prefix with non-ASCII characters is removed is not re-emitted" do |mode|
+      rules = rule_conf(pattern: "/^a$/", tag: "ログ.${tag}") + rule_conf(pattern: "/^b$/", tag: "other")
+      %w(ログ.app ログ.アプリ).each do |tag|
+        d = run_rules(rules, [{ "message" => "a" }, { "message" => "b" }],
+                      head: "remove_tag_prefix ログ\nemit_mode #{mode}", tag: tag.b)
+        assert_equal(["other"], d.events.map(&:first))
+      end
+    end
+
+    test "ASCII-8BIT tag that is not valid UTF-8 with a prefix with non-ASCII characters to remove fails as before" do
+      d = create_driver(rule_conf(pattern: "/^(.+)$/", tag: "${tag}.x", head: "remove_tag_prefix ログ"))
+      assert_raise(Encoding::CompatibilityError) do
+        d.run(default_tag: "ログ.\xFF".b) { d.feed({ "message" => "a" }) }
+      end
+      assert_equal([], d.events)
     end
 
     test "value that is not valid UTF-8 is captured as it is" do
@@ -1187,14 +1288,17 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       assert_equal(["t.caf?"], d.events.map(&:first))
     end
 
-    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters.
+    # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters: "émile" becomes
+    # "Émile", and "aÉ" becomes "Aé". Before Ruby 2.4, String#capitalize changes only ASCII letters, also in UTF-8, so
+    # the expected tag is what the running Ruby gives for the value in UTF-8.
     data(
-      "first letter, batch"      => ["batch", "émile", "t.Émile"],
-      "first letter, record"     => ["record", "émile", "t.Émile"],
-      "other letters, batch"     => ["batch", "aÉ", "t.Aé"],
-      "other letters, record"    => ["record", "aÉ", "t.Aé"],
+      "first letter, batch"      => ["batch", "émile"],
+      "first letter, record"     => ["record", "émile"],
+      "other letters, batch"     => ["batch", "aÉ"],
+      "other letters, record"    => ["record", "aÉ"],
     )
-    test "capture is capitalized like a UTF-8 one" do |(mode, value, expected)|
+    test "capture is capitalized like a UTF-8 one" do |(mode, value)|
+      expected = "t." + value.capitalize
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => value.b }, { "message" => value }],
                     head: "capitalize_regex_backreference yes\nemit_mode #{mode}")
       assert_equal([expected.b, expected.b], d.events.map { |t, _, _| t.b })
