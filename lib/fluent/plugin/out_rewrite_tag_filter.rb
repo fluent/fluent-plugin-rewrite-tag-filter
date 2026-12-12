@@ -311,7 +311,11 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
       begin
         event_emitter_router(label)
       rescue ArgumentError
-        message = "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+        message = if label == '@ROOT'
+                    "To use @ROOT for the root router, run Fluentd 1.14.0 or later without <label @ROOT>. Before Fluentd 1.14.0, @ROOT is a regular label, and it is not defined here"
+                  else
+                    "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+                  end
         if system_config.workers > 1
           # A <label> in <worker N> is set up only in that worker, and the rule may get no records in the other workers.
           log.warn "rewrite_tag_filter: #{message}. It may be defined in <worker> for another worker", key: rule.key, tag: rule.tag
