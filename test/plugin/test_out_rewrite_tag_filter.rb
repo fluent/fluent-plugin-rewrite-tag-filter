@@ -1,6 +1,7 @@
 require 'helper'
 require 'tmpdir'
 require 'shellwords'
+require 'fluent/version'
 
 class RewriteTagFilterOutputTest < Test::Unit::TestCase
   def setup
@@ -206,6 +207,7 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       conf = Fluent::Config.parse("<#{directive}>\n#{rules}\n</#{directive.split.first}>", "(test)", "(test_dir)", syntax: :v1).elements.first
       plugin = Fluent::Plugin::RewriteTagFilterOutput.new
       plugin.context_router = context if context
+      yield plugin if block_given?
       plugin.configure(conf)
       plugin
     end
@@ -265,11 +267,27 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
         data(
           "defined label" => "@DEFINED",
           "@ERROR"        => "@ERROR",
-          "@ROOT"         => "@ROOT",
           'label ""'      => '""',
         )
         test "label that can be routed" do |label|
           assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: label)) }
+        end
+
+        test "label @ROOT is the root router since Fluentd 1.14.0, and must be defined with <label @ROOT> before that" do
+          if Gem::Version.new(Fluent::VERSION) >= Gem::Version.new("1.14.0")
+            assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
+          else
+            assert_broken(/To use @ROOT for the root router, run Fluentd 1\.14\.0 or later without <label @ROOT>/) { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
+          end
+        end
+
+        test "label @ROOT is warned when Fluentd cannot route it, as before Fluentd 1.14.0" do
+          assert_broken(/To use @ROOT for the root router, run Fluentd 1\.14\.0 or later without <label @ROOT>/) do
+            configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) do |plugin|
+              stub.proxy(plugin).event_emitter_router(nil)
+              stub(plugin).event_emitter_router("@ROOT") { raise ArgumentError, "@ROOT label not found" }
+            end
+          end
         end
 
         test "undefined label is only warned with several workers, because it may be defined for another worker" do

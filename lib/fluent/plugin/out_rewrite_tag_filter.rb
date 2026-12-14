@@ -304,13 +304,18 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
     # @ERROR is set up after the other <label> sections are configured and before the top level, so it can be looked up
     # only from the top level. Without a root agent, as in a test that does not call Fluent::Test.setup, no label can
-    # be looked up.
+    # be looked up. @ROOT is the root router since Fluentd 1.14.0, and before that it is a label that must be defined
+    # with <label @ROOT>, so it is checked like the other labels.
     label = rule.label
-    if label && !label.empty? && label != '@ROOT' && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
+    if label && !label.empty? && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
       begin
         event_emitter_router(label)
       rescue ArgumentError
-        message = "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+        message = if label == '@ROOT'
+                    "To use @ROOT for the root router, run Fluentd 1.14.0 or later without <label @ROOT>. Before Fluentd 1.14.0, @ROOT is a regular label, and it is not defined here"
+                  else
+                    "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+                  end
         if system_config.workers > 1
           # A <label> in <worker N> is set up only in that worker, and the rule may get no records in the other workers.
           log.warn "rewrite_tag_filter: #{message}. It may be defined in <worker> for another worker", key: rule.key, tag: rule.tag
