@@ -1,7 +1,6 @@
 require 'helper'
 require 'tmpdir'
 require 'shellwords'
-require 'fluent/version'
 
 # An output that keeps the events it gets, to see where Fluentd routes the events.
 class RewriteTagFilterTestCollectOutput < Fluent::Plugin::Output
@@ -231,7 +230,6 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
       conf = Fluent::Config.parse("<#{directive}>\n#{rules}\n</#{directive.split.first}>", "(test)", "(test_dir)", syntax: :v1).elements.first
       plugin = Fluent::Plugin::RewriteTagFilterOutput.new
       plugin.context_router = context if context
-      yield plugin if block_given?
       plugin.configure(conf)
       plugin
     end
@@ -291,26 +289,20 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
         data(
           "defined label" => "@DEFINED",
           "@ERROR"        => "@ERROR",
+          "@ROOT"         => "@ROOT",
           'label ""'      => '""',
         )
         test "label that can be routed" do |label|
           assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: label)) }
         end
 
-        test "label @ROOT is the root router since Fluentd 1.14.0, and must be defined with <label @ROOT> before that" do
-          if Gem::Version.new(Fluent::VERSION) >= Gem::Version.new("1.14.0")
-            assert_not_broken { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
-          else
-            assert_broken(/To use @ROOT for the root router, run Fluentd 1\.14\.0 or later without <label @ROOT>/) { configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) }
-          end
-        end
-
-        test "label @ROOT is warned when Fluentd cannot route it, as before Fluentd 1.14.0" do
-          assert_broken(/To use @ROOT for the root router, run Fluentd 1\.14\.0 or later without <label @ROOT>/) do
-            configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) do |plugin|
-              stub.proxy(plugin).event_emitter_router(nil)
-              stub(plugin).event_emitter_router("@ROOT") { raise ArgumentError, "@ROOT label not found" }
-            end
+        test "label @ROOT goes to the root router without <label @ROOT> and without a warning" do
+          # From a <label>, so the root router is not the router of the plugin.
+          with_label("@APP") do |app|
+            plugin = configure_in("match input.**", rule_conf(tag: "new.${tag}", label: "@ROOT"), context: app.event_router)
+            assert_not_same(app.event_router, plugin.get_router("@ROOT"))
+            assert_same(Fluent::Engine.root_agent.event_router, plugin.get_router("@ROOT"))
+            assert_equal([], warnings_of(plugin))
           end
         end
 
