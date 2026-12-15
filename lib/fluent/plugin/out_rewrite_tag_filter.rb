@@ -134,7 +134,8 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
         reemitted += 1
         labeled_router.emit(rewrited_tag, time, record)
       else
-        new_event_streams[rewrited_label][rewrited_tag].add(time, record)
+        # An empty label goes to the same router as no label, so they share a batch.
+        new_event_streams[rewrited_label == "" ? nil : rewrited_label][rewrited_tag].add(time, record)
       end
     end
     if !new_event_streams.nil?
@@ -179,13 +180,21 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return nil, nil
   end
 
-  # The tag is built from the captures as they are, as before. When an ASCII-8BIT capture cannot be joined with the rest
-  # of the tag, such as for `tag ログ.$1`, the captures that are valid UTF-8 are read as UTF-8 and the tag is built again.
+  # The tag is built from the parts as they are, as before. When a part in ASCII-8BIT cannot be joined with the rest of
+  # the tag, such as a capture for `tag ログ.$1`, or an ASCII-8BIT tag for `${tag}.$1` with a capture in UTF-8, the parts
+  # in ASCII-8BIT are read as UTF-8 and the tag is built again. If that tag is not valid UTF-8, the tag is built as
+  # before, reading only the captures that are valid UTF-8 as UTF-8.
   def expand_tag(rewritetag, backreference_table, placeholder, tag)
     unknown = []
     begin
       expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     rescue Encoding::CompatibilityError
+      unknown.clear
+      # The tag is checked as a whole, because a character can be split between two captures, such as for `ログ.$1$2`.
+      utf8_tag = expand_tag_once(rewritetag, backreference_table, placeholder, unknown) do |value|
+        value.encoding == Encoding::ASCII_8BIT ? value.dup.force_encoding(Encoding::UTF_8) : value
+      end
+      return utf8_tag if utf8_tag.valid_encoding?
       raise unless backreference_table
       unknown.clear
       # Not Hash#transform_values, which needs Ruby 2.4: Fluentd up to 1.8 runs on Ruby 2.1.
@@ -200,17 +209,19 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     end
   end
 
+  # The block, when given, changes each value before it is put into the tag.
   def expand_tag_once(rewritetag, backreference_table, placeholder, unknown)
     # Backreferences and placeholders are expanded in one pass, so text taken
     # from a record can never turn into a placeholder.
     rewritetag.gsub(TAG_TOKEN_REGEXP) do
-      if $1
+      value = if $1
         # An invert rule has no captures, so "$1" stays as it is written.
         backreference_table ? backreference_table[$1] : $1
       else
         unknown << $2 unless placeholder.include?($2)
         placeholder[$2]
       end
+      block_given? ? yield(value.to_s) : value
     end
   end
 
@@ -278,8 +289,16 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
     return hash_table
   end
 
+  # A regexp in UTF-8, such as one for `remove_tag_prefix ログ`, cannot be matched against an ASCII-8BIT tag with
+  # non-ASCII bytes. Such a tag that is valid UTF-8 is matched as UTF-8, and the rest stays in ASCII-8BIT, as it does
+  # for a regexp that is not in UTF-8.
+  def remove_from_tag(tag)
+    value = @remove_tag_regexp.encoding == Encoding::UTF_8 ? binary_as_utf8(tag) : tag
+    value.sub(@remove_tag_regexp, '').force_encoding(tag.encoding)
+  end
+
   def get_placeholder(tag)
-    tag = tag.sub(@remove_tag_regexp, '') if @remove_tag_regexp
+    tag = remove_from_tag(tag) if @remove_tag_regexp
 
     result = {
       '__HOSTNAME__' => @hostname,
@@ -313,13 +332,18 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
 
     # @ERROR is set up after the other <label> sections are configured and before the top level, so it can be looked up
     # only from the top level. Without a root agent, as in a test that does not call Fluent::Test.setup, no label can
-    # be looked up.
+    # be looked up. @ROOT is the root router since Fluentd 1.14.0, and before that it is a label that must be defined
+    # with <label @ROOT>, so it is checked like the other labels.
     label = rule.label
-    if label && !label.empty? && label != '@ROOT' && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
+    if label && !label.empty? && !Fluent::Engine.root_agent.nil? && (label != Fluent::RootAgent::ERROR_LABEL || top_level?)
       begin
         event_emitter_router(label)
       rescue ArgumentError
-        message = "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+        message = if label == '@ROOT'
+                    "To use @ROOT for the root router, run Fluentd 1.14.0 or later without <label @ROOT>. Before Fluentd 1.14.0, @ROOT is a regular label, and it is not defined here"
+                  else
+                    "label #{label} is not defined. Define <label #{label}> or fix the label of the rule"
+                  end
         if system_config.workers > 1
           # A <label> in <worker N> is set up only in that worker, and the rule may get no records in the other workers.
           log.warn "rewrite_tag_filter: #{message}. It may be defined in <worker> for another worker", key: rule.key, tag: rule.tag
