@@ -376,7 +376,6 @@ class Fluent::Plugin::RewriteTagFilterOutput < Fluent::Plugin::Output
   end
 
   # The settings are collected and configure raises Fluent::ConfigError with all of them, so they can be fixed at once.
-  # v2.5 only warned about them, so that a minor update did not stop a config that had kept Fluentd running.
   # fields are put after the message as in the warnings.
   def report_broken_setting(message, **fields)
     @broken_settings << fields.inject(message) { |text, (name, value)| "#{text} #{name}=#{value.inspect}" }

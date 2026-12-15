@@ -288,7 +288,7 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
           end
         end
 
-        test "label @ROOT is warned when Fluentd cannot route it, as before Fluentd 1.14.0" do
+        test "label @ROOT raises ConfigError when Fluentd cannot route it, as before Fluentd 1.14.0" do
           assert_broken(/To use @ROOT for the root router, run Fluentd 1\.14\.0 or later without <label @ROOT>/) do
             configure_in("store", rule_conf(tag: "new.${tag}", label: "@ROOT")) do |plugin|
               stub.proxy(plugin).event_emitter_router(nil)
