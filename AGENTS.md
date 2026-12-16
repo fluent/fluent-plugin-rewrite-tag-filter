@@ -84,3 +84,9 @@ This file is for AI coding agents (Claude Code, Cursor, Codex, Copilot, ...) wor
 - Commits need a DCO sign-off (`git commit -s`), as in Fluentd.
 - Blank issues are disabled. Use `.github/ISSUE_TEMPLATE/bug_report.yaml` or `.github/ISSUE_TEMPLATE/feature_request.yaml` and keep their fields. Questions go to https://discuss.fluentd.org/.
 - In a pull request, say what changes for users, which configurations you checked against master, and with which Fluentd and Ruby versions.
+
+## Code Review Rules
+
+### Report every finding
+
+- Report all findings, not only P0 and P1. Also post P2 and P3 findings, such as a README, CHANGELOG or `desc` sentence that does not match the behaviour, a test name or comment that does not match the code, or a test that would pass without the fix. Give the priority of each finding.
