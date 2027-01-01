@@ -9,7 +9,6 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
   end
 
   def rule_conf(tag:, key: "message", pattern: "/^(a)(b)$/", label: nil, invert: false, head: "")
-    # Not the unary +, which needs Ruby 2.3.
     conf = "#{head}\n<rule>\n key #{key}\n pattern #{pattern}\n tag #{tag}\n".dup
     conf << " label #{label}\n" unless label.nil?
     conf << " invert true\n" if invert
@@ -1307,16 +1306,15 @@ class RewriteTagFilterOutputTest < Test::Unit::TestCase
     end
 
     # This changes the tags from before for a capture that is valid UTF-8 and has non-ASCII letters: "émile" becomes
-    # "Émile", and "aÉ" becomes "Aé". Before Ruby 2.4, String#capitalize changes only ASCII letters, also in UTF-8, so
-    # the expected tag is what the running Ruby gives for the value in UTF-8.
+    # "Émile", and "aÉ" becomes "Aé".
     data(
-      "first letter, batch"      => ["batch", "émile"],
-      "first letter, record"     => ["record", "émile"],
-      "other letters, batch"     => ["batch", "aÉ"],
-      "other letters, record"    => ["record", "aÉ"],
+      "first letter, batch"      => ["batch", "émile", "Émile"],
+      "first letter, record"     => ["record", "émile", "Émile"],
+      "other letters, batch"     => ["batch", "aÉ", "Aé"],
+      "other letters, record"    => ["record", "aÉ", "Aé"],
     )
-    test "capture is capitalized like a UTF-8 one" do |(mode, value)|
-      expected = "t." + value.capitalize
+    test "capture is capitalized like a UTF-8 one" do |(mode, value, capitalized)|
+      expected = "t." + capitalized
       d = run_rules(rule_conf(pattern: "/^(\\S+)/", tag: "t.$1"), [{ "message" => value.b }, { "message" => value }],
                     head: "capitalize_regex_backreference yes\nemit_mode #{mode}")
       assert_equal([expected.b, expected.b], d.events.map { |t, _, _| t.b })

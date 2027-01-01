@@ -24,6 +24,7 @@ Gem::Specification.new do |s|
   s.files         = files
   s.test_files    = files.grep(%r{\Atest/.*\.rb\z})
   s.require_paths = ["lib"]
+  s.required_ruby_version = ">= 3.2"
 
   s.add_development_dependency "test-unit", ">= 3.1.0"
   s.add_development_dependency "test-unit-rr"
